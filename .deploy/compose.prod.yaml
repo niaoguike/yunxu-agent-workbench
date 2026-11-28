@@ -1,0 +1,5 @@
+services:
+  workbench:
+    environment:
+      WORKBENCH_ORIGIN: ${WORKBENCH_ORIGIN}
+      WORKBENCH_SECURE_COOKIES: ${WORKBENCH_SECURE_COOKIES:-0}

@@ -16,6 +16,7 @@ from fastapi.testclient import TestClient
 from workbench.api import create_app
 from workbench.config import Settings
 from .judge import judge
+from .protocol import snapshot, acceptance
 from .cases import CASES, VERSION, validate
 
 
@@ -96,6 +97,14 @@ def run_case(client, settings, case_id, mode, repetition, timeout, output, quali
         + case["prompt"]
         + "\nWork only inside this task workspace. No network or external paths. No questions are needed: all requirements are specified. Write delivery.json listing actual artifacts and checks with real evidence. Do not treat your own manifest as external validation."
     )
+    evidence_dir = output / "snapshots" / f"{case_id}-{mode}-{repetition}"
+    workspace = settings.data_dir / "workspaces" / project["id"] / "main"
+    snapshot(workspace, client.app.state.store.connection, evidence_dir / "initial", {
+        "prompt": prompt, "case": case_id, "mode": mode, "repetition": repetition,
+        "task": task, "acceptance": "delivered AND not timed out AND all independent checks pass",
+        "input_files": case["files"], "tools_version": "see metadata native_version and source_sha256",
+        "model": "resolved at runtime; see native_config events", "timeout": timeout,
+    })
     started = time.monotonic()
     client.post(
         f"/api/tasks/{task['id']}/messages", json={"content": prompt}
@@ -146,6 +155,10 @@ def run_case(client, settings, case_id, mode, repetition, timeout, output, quali
             "passed": policy_pass(assignments, mode, stats["native_subagent_events"]),
         }
     )
+    decision = acceptance(initial_status, timed_out, checks)
+    snapshot(root, client.app.state.store.connection, evidence_dir / "final", {
+        "decision": decision, "models": stats["models"], "metrics": stats,
+    })
     grading = None
     if quality_judge:
         messages = [e["data"].get("text", "") for tid, e in events
@@ -160,13 +173,14 @@ def run_case(client, settings, case_id, mode, repetition, timeout, output, quali
     trace = output / f"{case_id}-{mode}-{repetition}.json"
     trace.write_text(
         json.dumps(
-            {"tasks": group, "events": events, "checks": checks, "judge": grading},
+            {"input": prompt, "tasks": group, "events": events, "checks": checks, "judge": grading, "decision": decision},
             ensure_ascii=False,
             indent=2,
         ),
         encoding="utf-8",
     )
     row = {
+        "decision": decision,
         "judge": grading,
         "case": case_id,
         "mode": mode,
@@ -177,9 +191,7 @@ def run_case(client, settings, case_id, mode, repetition, timeout, output, quali
         "elapsed_seconds": round(elapsed, 3),
         "status": initial_status,
         "timed_out": timed_out,
-        "passed": initial_status == "delivered"
-        and not timed_out
-        and all(c["passed"] for c in checks),
+        "passed": decision["passed"],
         "checks": checks,
         "group_tasks": len(group),
         "group_runs": sum(
@@ -258,7 +270,9 @@ def main():
         "source_sha256": {
             str(path): hashlib.sha256(path.read_bytes()).hexdigest()
             for path in [
-                Path("evaluations/cases.py"),
+                *sorted(Path("backend/workbench").glob("*.py")),
+                *sorted(Path("evaluations").glob("*.py")),
+                Path("pyproject.toml"),
                 Path("evaluations/live.py"),
                 Path("backend/workbench/runner.py"),
                 Path("backend/workbench/runtime.py"),

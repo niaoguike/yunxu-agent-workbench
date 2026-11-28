@@ -96,6 +96,13 @@ def live_summary(rows):
         token_values = [r["tokens"]["totalTokens"] for r in values if r["tokens"]]
         result[mode] = {
             "runs": len(values),
+            "per_case": {case: {
+                "runs": len(trials), "passed": sum(t["passed"] for t in trials),
+                "pass_rate": sum(t["passed"] for t in trials) / len(trials),
+                "stable_pass": all(t["passed"] for t in trials),
+                "timeouts": sum(t.get("timed_out", False) for t in trials),
+            } for case in sorted({v.get("case", "unknown") for v in values})
+              if (trials := [v for v in values if v.get("case", "unknown") == case])},
             "passed": sum(r["passed"] for r in values),
             "pass_rate": sum(r["passed"] for r in values) / len(values),
             "median_seconds_all_runs": statistics.median(
